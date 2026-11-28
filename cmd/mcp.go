@@ -3,15 +3,18 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"syscall"
+
+	"github.com/spf13/cobra"
 
 	"github.com/nlink-jp/voice-scribe/internal/engine"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/job"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/tools"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/transport"
-	"github.com/spf13/cobra"
 )
 
 var mcpCmd = &cobra.Command{
@@ -31,6 +34,15 @@ func init() {
 }
 
 func runMCP(cmd *cobra.Command, args []string) error {
+	// SIGINT and SIGTERM cancel the server's ctx: running calls and jobs are
+	// cancelled and Serve returns within the protocol layer's shutdown grace.
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, stop := notifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	rt, err := newRuntimeContext()
 	if err != nil {
 		return err
@@ -44,7 +56,7 @@ func runMCP(cmd *cobra.Command, args []string) error {
 	// This is the second layer of the defence; the first is engine's log
 	// callbacks, installed below. image-forge shipped a stdout leak from a
 	// native library once, and one layer was not enough to catch it.
-	protocolOut, err := claimStdout()
+	protocolOut, err := mcpClaim()
 	if err != nil {
 		return err
 	}
@@ -64,19 +76,25 @@ func runMCP(cmd *cobra.Command, args []string) error {
 		WorkDir:    workDir,
 		Transcribe: newMCPTranscriber(rt),
 		ListModels: func(scope string) (any, error) { return listModelsView(rt, scope) },
-		Jobs:       job.NewManager(cmd.Context()),
+		Jobs:       job.NewManager(ctx),
 		MaxBytes:   rt.Config.MCP.MaxBytes,
 	}
 
-	srv := mcpserver.New("voice-scribe", Version, transport.NewStdioTransport(os.Stdin, protocolOut), nil)
+	srv := mcpserver.New("voice-scribe", Version, transport.NewStdioTransport(mcpStdin, protocolOut), nil)
 	srv.SetInstructions(tools.Instructions)
 	tools.Register(srv, deps)
 
-	if err := srv.Serve(cmd.Context()); err != nil && !isShutdown(err) {
-		return err
-	}
-	return nil
+	// Serve returns nil for EOF and for a signal's cancellation.
+	return srv.Serve(ctx)
 }
+
+// notifyContext is signal.NotifyContext, mcpStdin the process's stdin and
+// mcpClaim the stdout claim; tests stand in for them.
+var (
+	notifyContext           = signal.NotifyContext
+	mcpStdin      io.Reader = os.Stdin
+	mcpClaim                = claimStdout
+)
 
 // claimStdout duplicates the real stdout for exclusive use by the transport and
 // redirects fd 1 to stderr.
@@ -94,10 +112,4 @@ func claimStdout() (*os.File, error) {
 		return nil, fmt.Errorf("redirect stdout to stderr: %w", err)
 	}
 	return os.NewFile(uintptr(fd), "mcp-stdout"), nil
-}
-
-// isShutdown reports whether err is the ordinary end of a session: the client
-// closed stdin, or the context was cancelled.
-func isShutdown(err error) bool {
-	return err == context.Canceled || err == context.DeadlineExceeded
 }
