@@ -61,7 +61,10 @@ repository:
 - **A job did not look at its cancellation at all.** whisper.cpp cannot be interrupted once it runs, so the job now
   checks the ctx between decoding, loading, transcribing, translating and diarizing, and before it writes: a
   cancelled job stops at the next stage and writes no transcript. A transcription past the 30 s drain still ends with
-  the process, as before.
+  the process, as before. The test covers the check before writing; the checks between the engine's stages sit in
+  the cgo wiring and can be exercised only against the real runtime (`make test-engine`).
+- **A job the server cancelled was recorded as a failure reading "context canceled".** It is now recorded as "the
+  job was cancelled: the server shut down while it ran".
 
 ## Consequences
 
