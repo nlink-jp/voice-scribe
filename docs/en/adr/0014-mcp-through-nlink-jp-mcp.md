@@ -19,6 +19,8 @@ asn-lookup's ADR-0001: Claude Code 2.1.311, gem-agent and lagent are all dual-er
 
 ## Decision
 
+> This ADR's decisions on `mcpserver`, `transport`, the stdout claim and argument decoding are superseded by ADR-0015: the server runs on mcptool's `New`, `Add` and `serve.Run`, stdout is guarded by `serve.GuardStdout`, and the jobs are mcptool/job's.
+
 Follow the common policy (nlink-jp/mcp's `docs/en/server-migration.md`, v0.3.0), with these items for this
 repository:
 
