@@ -535,3 +535,36 @@ func TestAbsoluteAudioAtTheWrongLevelIsPointedAtTheRightOne(t *testing.T) {
 		t.Errorf("error does not point at the file that is actually there: %q", err)
 	}
 }
+
+// cancellingTranscriber finishes its transcription after the job's ctx was
+// cancelled under it, as whisper.cpp does: it cannot be interrupted, so the
+// cancellation is only seen once it returns.
+type cancellingTranscriber struct {
+	cancel context.CancelFunc
+	result transcript.Result
+}
+
+func (c *cancellingTranscriber) Transcribe(ctx context.Context, req Request, report func(float64, string)) (transcript.Result, error) {
+	c.cancel() // the server shuts down while the engine runs
+	return c.result, nil
+}
+
+// A job cancelled while it transcribed writes no transcript: once the server
+// cancels its jobs on the way out, no client is waiting for the file
+// (server-migration §5).
+func TestACancelledTranscriptionWritesNothing(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.deps.Jobs = job.NewManager(ctx)
+	h.deps.Transcribe = &cancellingTranscriber{cancel: cancel, result: transcriptOf("こんにちは。")}
+	h.srv = mcpserver.New("voice-scribe", "test", transport.NewStdioTransport(strings.NewReader(""), os.Stderr), nil)
+	Register(h.srv, h.deps)
+	h.call(t, "transcribe", map[string]any{"audio": "meeting.m4a", "work_dir": h.root, "format": "text"})
+	if !h.deps.Jobs.Wait(5 * time.Second) {
+		t.Fatal("the cancelled job did not end")
+	}
+	if _, err := os.Stat(filepath.Join(h.wsDir, "output", "meeting.text")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a cancelled transcription wrote its transcript: %v", err)
+	}
+}

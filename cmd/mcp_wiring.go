@@ -64,6 +64,12 @@ func (m *mcpTranscriber) Transcribe(ctx context.Context, req tools.Request, repo
 	if err != nil {
 		return transcript.Result{}, err
 	}
+	// whisper.cpp cannot be interrupted once it runs, so the cancellation is
+	// looked at between the stages: a cancelled job stops at the next one
+	// and its result is not written (server-migration §5).
+	if err := ctx.Err(); err != nil {
+		return transcript.Result{}, err
+	}
 
 	report(0.05, "loading "+model.Name)
 	session, err := engine.Open(model.Path)
@@ -71,6 +77,9 @@ func (m *mcpTranscriber) Transcribe(ctx context.Context, req tools.Request, repo
 		return transcript.Result{}, err
 	}
 	defer session.Close()
+	if err := ctx.Err(); err != nil {
+		return transcript.Result{}, err
+	}
 
 	started := time.Now()
 	report(0.1, "transcribing")
@@ -80,6 +89,10 @@ func (m *mcpTranscriber) Transcribe(ctx context.Context, req tools.Request, repo
 		report(0.1+float64(pct)/100*0.6, "transcribing")
 	})
 	if err != nil {
+		return transcript.Result{}, err
+	}
+
+	if err := ctx.Err(); err != nil {
 		return transcript.Result{}, err
 	}
 
@@ -93,6 +106,10 @@ func (m *mcpTranscriber) Transcribe(ctx context.Context, req tools.Request, repo
 		for _, s := range second.Segments {
 			translated = append(translated, transcript.Timed{Start: s.Start, End: s.End, Text: s.Text})
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return transcript.Result{}, err
 	}
 
 	var turns []transcript.SpeakerTurn
