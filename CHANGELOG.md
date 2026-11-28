@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a release cannot be built past one. It scans the release build — the
   packages `make test` covers, under the `cgo_whisper` and `cgo_sherpa` tags.
 
+### Fixed
+
+- A signal, or the end of input while a transcription ran, ended the process
+  in the middle of the job. The server now cancels its jobs on its way out and
+  waits for them to unwind.
+
 ## [0.5.5] - 2026-11-04
 
 ### Changed
