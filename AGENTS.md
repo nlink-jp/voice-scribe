@@ -75,7 +75,9 @@ internal/
   catalog/                   the curated model list
   download/                  resumable HTTP fetch
   engine/                    whisper.cpp wrapper, split across a build tag
-  mcp/                       the MCP server: skeleton ported from image-forge,
+  mcp/                       the MCP server: skeleton ported from image-forge;
+                             since ADR-0014 mcpserver is a thin layer over
+                             nlink-jp/mcp (both MCP eras), and jsonrpc is gone.
                              workdir/ resolves the caller's work directory
                              (ADR-0010: argument, then request _meta, then an
                              error — never a server-owned default); an adapter
@@ -94,6 +96,13 @@ scripts/                     codesign / notarize / homebrew, from org templates
 
 ## Gotchas
 
+- **The MCP protocol is nlink-jp/mcp's** (ADR-0014, organization ADR-030
+  §6). Nothing outside the module handles `initialize` or `server/discover`;
+  tests open the server with the module's `client` and run its three probe
+  clients. An unknown tool is -32602 and a panic in a call -32603 — the
+  module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
+  the job manager's, even while it waits for input (the subcommand handled
+  no signal before, so a signal killed it mid-job).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
   `internal/mcp/workdir` only takes `_meta` from the context and carries
   pathguard's errors onto `toolerr` (ADR-0013). Do not add a location list or a

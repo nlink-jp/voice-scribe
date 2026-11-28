@@ -206,6 +206,14 @@ megabytes is a decision for whoever is at the terminal. Use
 The full design is in [docs/en/voice-scribe-rfp.md](docs/en/voice-scribe-rfp.md)
 (the Japanese edition is the source of truth).
 
+The server speaks both eras of the MCP protocol: the 2026-07-28 revision
+(clients that probe with `server/discover`) and the earlier `initialize`
+handshake (2025-11-25, 2025-06-18, 2024-11-05), through the organization's
+module [nlink-jp/mcp](https://github.com/nlink-jp/mcp). SIGINT and SIGTERM
+stop it cleanly, cancelling the jobs in flight. Requests piped in are all
+answered before the server exits at end of input.
+([ADR-0014](docs/en/adr/0014-mcp-through-nlink-jp-mcp.md))
+
 ## Configuration
 
 Copy [`config.example.toml`](config.example.toml) to

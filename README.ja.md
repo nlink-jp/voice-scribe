@@ -202,6 +202,13 @@ prompt なしでは正しく取れていた行を壊し（prompt 中の語が無
 設計の全体は
 [docs/ja/voice-scribe-rfp.ja.md](docs/ja/voice-scribe-rfp.ja.md)（正本）にあります。
 
+MCP の新旧両方の時代を話します。2026-07-28 版（`server/discover` で探る
+クライアント）と、それより前の `initialize` の握手（2025-11-25・2025-06-18・
+2024-11-05）を、組織の共通モジュール [nlink-jp/mcp](https://github.com/nlink-jp/mcp)
+で話します。SIGINT・SIGTERM で、動いているジョブを取り消してきれいに止まります。
+パイプで流し込んだ要求には、入力の終わりで終了する前にすべて答えます。
+（[ADR-0014](docs/ja/adr/0014-mcp-through-nlink-jp-mcp.ja.md)）
+
 ## 設定
 
 [`config.example.toml`](config.example.toml) を
