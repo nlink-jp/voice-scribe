@@ -75,15 +75,13 @@ internal/
   catalog/                   the curated model list
   download/                  resumable HTTP fetch
   engine/                    whisper.cpp wrapper, split across a build tag
-  mcp/                       the MCP server: skeleton ported from image-forge;
-                             since ADR-0014 mcpserver is a thin layer over
-                             nlink-jp/mcp (both MCP eras), and jsonrpc is gone.
-                             workdir/ resolves the caller's work directory
+  mcp/                       the MCP server: tools/ (four tools and their
+                             usage.md) on nlink-jp/mcptool (ADR-0015) over
+                             nlink-jp/mcp (both MCP eras, ADR-0014);
+                             toolerr/ (codes only), workspace/. The work
+                             directory is mcptool/workdir over pathguard
                              (ADR-0010: argument, then request _meta, then an
-                             error — never a server-owned default); an adapter
-                             onto nlink-jp/pathguard, which holds the judgement
-                             (ADR-0013),
-                             plus tools/ (four tools and their usage.md)
+                             error — never a server-owned default; ADR-0013)
   store/                     the installed-model registry
   transcript/                output envelope, formatters, language merging
 third_party/whisper.cpp/     submodule (ggml-org/whisper.cpp)
@@ -96,19 +94,30 @@ scripts/                     codesign / notarize / homebrew, from org templates
 
 ## Gotchas
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0014, organization ADR-030
-  §6). Nothing outside the module handles `initialize` or `server/discover`;
-  tests open the server with the module's `client` and run its three probe
-  clients. An unknown tool is -32602 and a panic in a call -32603 — the
-  module's rules. SIGINT and SIGTERM cancel the server's ctx, and with it
-  the job manager's, even while it waits for input (the subcommand handled
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0014, ADR-0015; organization ADR-030 §6, ADR-031). Nothing outside the
+  module handles `initialize` or `server/discover`. Tools register through
+  `mcptool.Add` with their argument structs; `cmd/mcp.go` serves with
+  `serve.Run`, guards stdout with `serve.GuardStdout`, and hands the job
+  manager (`tools.NewJobs`, mcptool/job, one runner) to it as background work
+  drained for `jobDrain`. Tests drive the server through `tooltest` (the
+  harness in `tools_test.go`, `contract_test.go`, `check_job_test.go`);
+  compare codes whole — `invalid_arguments` contains `invalid_argument`.
+  `check_job`'s states are `failed`, not `error`, and `cancelled` for a job
+  the server stopped. An unknown tool is -32602 and a panic in a call -32603 — the
+  module's rules. SIGINT and SIGTERM cancel the server's ctx even while it
+  waits for input, and once `Serve` returns `serve.Run` stops the job manager
+  (the subcommand handled
   no signal before, so a signal killed it mid-job).
 - **The path judgement is nlink-jp/pathguard's, not this repository's.**
-  `internal/mcp/workdir` only takes `_meta` from the context and carries
-  pathguard's errors onto `toolerr` (ADR-0013). Do not add a location list or a
-  name comparison here; a fix to the judgement is a pathguard release and a
-  dependency bump. Build the resolver with `workdir.NewResolver(dataDir)` — a
-  zero `Resolver` refuses every call, tests included.
+  mcptool/workdir only takes `_meta` from the call and carries pathguard's
+  errors onto `mcptool.Error` (ADR-0013, ADR-0015). Do not add a location list
+  or a name comparison here; a fix to the judgement is a pathguard release and
+  a dependency bump. The resolver is built in `workDirAndWorkspaces()` with the
+  model store protected and `requiredHint` — a zero `Resolver` refuses every
+  call, tests included (`testResolver`). `transcribe` reads its work directory
+  only through `Resolve`: a runtime may name it in `_meta` alone (mcptool
+  v0.1.5).
 - **The workspace directory is judged too.** `workspace.NewManager(check)`
   takes `workdir.Resolver.CheckBeneath`, and `EnsureUnder` judges
   `<work_dir>/<workspace_id>` before making it — `work_dir=~/.config` with
@@ -255,11 +264,13 @@ voice is not installed and `say` falls back to the default without a word.
 Diarization reporting one speaker was correct. `say -v '?'` lists what exists.
 
 **A quiet server does not prove the stdout isolation works.** There are two
-defences — log callbacks at the source and `claimStdout()` repointing fd 1 at
+defences — log callbacks at the source and `serve.GuardStdout` repointing fd 1 at
 stderr — and the first one alone explains an empty stderr, because it filters
 info-level chatter. Nearly recorded that as evidence for the second. The
-mechanism is tested directly in `cmd/mcp_test.go` instead: write to the protocol
-handle, write to `os.Stdout`, check where each lands. When two defences cover
+mechanism is tested directly, in mcptool, in a child process (repointing fd 1
+of the test process itself is not safe): write to the protocol handle, write
+to fd 1, check where each lands. `cmd/mcp_test.go` holds the server to that
+guard. When two defences cover
 the same failure, an observation explained by one is not evidence for both.
 
 **usage.md is machine-checked against the code.** It is the only document a
