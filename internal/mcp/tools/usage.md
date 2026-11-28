@@ -99,6 +99,11 @@ context is your judgement, not this server's.
 Either way the result carries `model`, `language`, `segments`, `duration_seconds`,
 and `speakers` when diarization ran.
 
+`check_job` reports `queued`, `running`, `done`, `failed` or `cancelled`. A
+failed job carries `error` with its code; a job the server cancelled as it
+stopped is `cancelled`, with the reason in `error`. Jobs run one at a time, in
+order; with 128 queued or running, `transcribe` is refused as `too_many_jobs`.
+
 Jobs are in-memory. After a server restart an old `job_id` returns
 `job_not_found`; re-submit `transcribe`.
 
@@ -193,8 +198,8 @@ Every failure carries a stable `code` you can branch on.
 
 | Code | What happened | What to do |
 |---|---|---|
-| `missing_argument` | A required argument was absent | Read the message; it names the argument |
-| `invalid_arguments` | Unknown or mistyped argument | Arguments are strict — check the spelling against the schema |
+| `missing_argument` | A required argument was absent or `null`; `details.argument` names it | Supply it |
+| `invalid_arguments` | An unknown argument (names match exactly, case included), a wrong type, an empty `audio` or `job_id`, a bad `format`, or a `list_models` `scope` other than installed/catalog/all; `details.argument` names it | Fix that argument — arguments are strict |
 | `path_not_allowed` | A relative path escaped the workspace or was a symlink out of it, the workspace directory was itself a symlink, or `audio` (an absolute path, or a relative name at either place it may mean) is a credential or agent-control location or a `.env` file, whether or not it exists | Use a workspace-relative path to a real file, or an absolute path outside those locations, and a `workspace_id` that is a real directory under `work_dir` |
 | `work_dir_required` | No `work_dir` argument, and your runtime set no `_meta` hint (or you sent one of the old names) | Pass the absolute path of a directory you can read back |
 | `work_dir_invalid` | Not absolute, started with `~`, or contained `..` | Pass the path you mean, spelled out |
@@ -209,4 +214,5 @@ Every failure carries a stable `code` you can branch on.
 | `empty_transcript` | Decoding worked but found no speech | Check the recording is not silent, and that `language` is right |
 | `transcribe_failed` | Anything else | The message carries the runtime's own words |
 | `job_not_found` | Unknown `job_id`, usually after a restart | Re-submit `transcribe` |
-| `invalid_scope` | `list_models` scope was not installed/catalog/all | Use one of those three |
+| `too_many_jobs` | 128 transcriptions are already queued or running | Wait for some to finish (`check_job`), then submit again |
+| `shutting_down` | The server is stopping and takes no new transcription | Start it again, then submit |

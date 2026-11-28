@@ -4,19 +4,15 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
+	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/serve"
 	"github.com/spf13/cobra"
 
 	"github.com/nlink-jp/voice-scribe/internal/engine"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/job"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/tools"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/transport"
 )
 
 var mcpCmd = &cobra.Command{
@@ -36,15 +32,10 @@ func init() {
 }
 
 func runMCP(cmd *cobra.Command, args []string) error {
-	// SIGINT and SIGTERM cancel the server's ctx: running calls and jobs are
-	// cancelled and Serve returns within the protocol layer's shutdown grace.
 	parent := cmd.Context()
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, stop := notifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	rt, err := newRuntimeContext()
 	if err != nil {
 		return err
@@ -53,16 +44,17 @@ func runMCP(cmd *cobra.Command, args []string) error {
 	// stdout is the JSON-RPC transport from here on. Take a private duplicate
 	// of it and point fd 1 at stderr, so that anything which writes to "stdout"
 	// — this program, a linked C library, a dependency added in five years —
-	// lands in the log rather than corrupting the protocol.
+	// lands in the log rather than corrupting the protocol (mcptool's
+	// serve.GuardStdout).
 	//
 	// This is the second layer of the defence; the first is engine's log
 	// callbacks, installed below. image-forge shipped a stdout leak from a
 	// native library once, and one layer was not enough to catch it.
 	protocolOut, err := mcpClaim()
 	if err != nil {
-		return err
+		return fmt.Errorf("duplicate stdout for the MCP transport: %w", err)
 	}
-	defer protocolOut.Close()
+	defer func() { _ = protocolOut.Close() }()
 
 	// The runtime's own chatter goes to the real stderr. Nothing routes it to
 	// the transport, and nothing is dropped silently.
@@ -72,66 +64,43 @@ func runMCP(cmd *cobra.Command, args []string) error {
 		}
 	})
 
-	// Jobs run under a ctx of their own beneath the server's, cancelled and
-	// drained once Serve returns (drainJobs).
-	jobCtx, cancelJobs := context.WithCancel(ctx)
 	workDir, ws := workDirAndWorkspaces()
 	deps := &tools.Deps{
 		WS:         ws,
 		WorkDir:    workDir,
 		Transcribe: newMCPTranscriber(rt),
 		ListModels: func(scope string) (any, error) { return listModelsView(rt, scope) },
-		Jobs:       job.NewManager(jobCtx),
+		Jobs:       tools.NewJobs(),
 		MaxBytes:   rt.Config.MCP.MaxBytes,
 	}
+	srv, err := mcptool.New(mcptool.Info{Name: "voice-scribe", Version: Version, Instructions: tools.Instructions}, mcptool.Options{})
+	if err != nil {
+		return err
+	}
+	if err := tools.Register(srv, deps); err != nil {
+		return err
+	}
 
-	srv := mcpserver.New("voice-scribe", Version, transport.NewStdioTransport(mcpStdin, protocolOut), nil)
-	srv.SetInstructions(tools.Instructions)
-	tools.Register(srv, deps)
-
-	// Serve returns nil for EOF and for a signal's cancellation.
-	err = srv.Serve(ctx)
-	drainJobs(cancelJobs, deps.Jobs, slog.Default())
-	return err
+	// serve.Run cancels the server's ctx on SIGINT and SIGTERM, then stops the
+	// jobs and waits up to jobDrain for the one running to unwind, so it
+	// finishes its cleanup before the process exits or what it uses is freed.
+	// A client that closed stdin can no longer collect a job's result, so EOF
+	// stops them as a signal does (ADR-0015).
+	return serve.Run(parent, srv, serve.Options{
+		Stdin:        mcpStdin,
+		Stdout:       protocolOut,
+		Background:   []serve.Background{deps.Jobs},
+		DrainTimeout: jobDrain,
+	})
 }
 
 // jobDrain bounds how long the server waits, on its way out, for a cancelled
 // job to finish its own cleanup.
 const jobDrain = 30 * time.Second
 
-// drainJobs cancels the jobs and waits for the one running to unwind, so it
-// finishes its cleanup before the process exits or what it uses is freed. A
-// client that closed stdin can no longer collect a job's result, so EOF
-// cancels them as a signal does.
-func drainJobs(cancel context.CancelFunc, jobs interface{ Wait(time.Duration) bool }, logger *slog.Logger) {
-	cancel()
-	if !jobs.Wait(jobDrain) {
-		logger.Warn("a cancelled job did not finish within the drain bound", "bound", jobDrain)
-	}
-}
-
-// notifyContext is signal.NotifyContext, mcpStdin the process's stdin and
-// mcpClaim the stdout claim; tests stand in for them.
+// mcpStdin is the process's stdin and mcpClaim the stdout claim; tests stand
+// in for them, and for the signal through serve.NotifyContext.
 var (
-	notifyContext           = signal.NotifyContext
-	mcpStdin      io.Reader = os.Stdin
-	mcpClaim                = claimStdout
+	mcpStdin io.Reader = os.Stdin
+	mcpClaim           = serve.GuardStdout
 )
-
-// claimStdout duplicates the real stdout for exclusive use by the transport and
-// redirects fd 1 to stderr.
-//
-// Returning an *os.File rather than writing through fd 1 is the point: after
-// this call there is no way to reach the protocol stream except through the
-// returned handle.
-func claimStdout() (*os.File, error) {
-	fd, err := syscall.Dup(int(os.Stdout.Fd()))
-	if err != nil {
-		return nil, fmt.Errorf("duplicate stdout for the MCP transport: %w", err)
-	}
-	if err := syscall.Dup2(int(os.Stderr.Fd()), int(os.Stdout.Fd())); err != nil {
-		syscall.Close(fd)
-		return nil, fmt.Errorf("redirect stdout to stderr: %w", err)
-	}
-	return os.NewFile(uintptr(fd), "mcp-stdout"), nil
-}

@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP tools run on the organization's tool-conventions module,
+  nlink-jp/mcptool** (ADR-0015, organization ADR-031): `mcpserver`,
+  `transport`, `workdir`, `job`, the argument decoder and the stdout claim are
+  gone, and `toolerr` keeps only its codes. What a client sees:
+  - **`check_job`'s states are `queued`, `running`, `done`, `failed` and
+    `cancelled`**: a failed job was `error`, and one the server cancelled as
+    it stopped was `error` with `transcribe_failed`; its `error` field keeps
+    the same sentence. The tool's description says so.
+  - **With 128 transcriptions queued or running, `transcribe` is refused as
+    `too_many_jobs`**; with one running and 128 queued, the next used to
+    wait. While the server stops it is `shutting_down`. Both are in the
+    manual.
+  - **`list_models`' unknown `scope` is `invalid_arguments`** naming `scope`,
+    in place of `invalid_scope`.
+  - An argument in another case is refused (`Audio` used to pass as
+    `audio`), and so are the retired work-directory spellings
+    (`workspace_root` and the like), as unknown arguments rather than
+    `work_dir_required` with a pointer to `work_dir`.
+  - An unknown or wrong-typed argument is worded `unknown argument "…"` /
+    `argument "…" must be …` (was `invalid arguments: json: unknown field
+    "…"`), with the argument in `details.argument`; the code is still
+    `invalid_arguments`. A required argument left out is `missing_argument`
+    with `details.argument`; an empty `audio` or `job_id` is
+    `invalid_arguments` naming it.
+  - `<`, `>` and `&` arrive unescaped (a transcript's `&` no longer arrives as
+    `\u0026`). The values are the same.
+  - With several problems in one call, the first one reported may change
+    (unknown → missing → type).
+
+### Fixed
+
+- A panic in a transcription job ended the server; it now fails that job.
+- After a shutdown's cancellation, queued jobs stayed `queued`; a
+  `transcribe` after stopping returned a `job_id` whose job stayed queued
+  (and waited for ever with the queue full); a job that never ran was
+  recorded as cancelled while it ran; `check_job`'s "not found" sentence said
+  "re-submit generate". All closed by mcptool/job.
+
 ## [0.6.0] - 2026-11-28
 
 ### Added

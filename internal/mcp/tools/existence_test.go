@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,11 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/voice-scribe/internal/mcp/job"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcptool/workdir"
+
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/voice-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/transport"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/workdir"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/workspace"
 )
 
@@ -59,15 +61,11 @@ func TestExistenceIsNotRevealed(t *testing.T) {
 
 	h := harnessWithData(t, data)
 	answer := func(workDir, audio string) string {
-		raw, err := json.Marshal(map[string]any{"audio": audio, "work_dir": workDir})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = h.srv.Call(context.Background(), "transcribe", raw)
+		_, err := h.callMeta(t, "transcribe", map[string]any{"audio": audio, "work_dir": workDir}, nil)
 		if err == nil {
 			return "accepted"
 		}
-		var te *toolerr.Error
+		var te *mcptool.Error
 		if !errors.As(err, &te) {
 			return "untyped: " + err.Error()
 		}
@@ -135,18 +133,11 @@ func TestExistenceIsNotRevealed(t *testing.T) {
 // harnessWithData is newHarness with this server's own directory at data.
 func harnessWithData(t *testing.T, data string) *harness {
 	t.Helper()
-	fake := &fakeTranscriber{result: transcriptOf("こんにちは。")}
-	wd := workdir.NewResolver(data)
-	deps := &Deps{
-		WS:         workspace.NewManager(wd.CheckBeneath),
-		WorkDir:    wd,
-		Transcribe: fake,
-		Jobs:       job.NewManager(context.Background()),
-		ListModels: func(scope string) (any, error) { return map[string]any{"scope": scope}, nil },
-	}
-	srv := mcpserver.New("voice-scribe", "test", transport.NewStdioTransport(strings.NewReader(""), os.Stderr), nil)
-	Register(srv, deps)
-	return &harness{srv: srv, deps: deps, fake: fake}
+	return newHarnessWith(t, func(d *Deps) {
+		wd := workdir.New(pgwd.Options{Protected: []pathguard.Place{pathguard.ServerDir(data, "")}})
+		d.WorkDir, d.WS = wd, workspace.NewManager(wd.CheckBeneath)
+		d.Transcribe = &fakeTranscriber{result: transcriptOf("こんにちは。")}
+	})
 }
 
 func realDir(t *testing.T, d string) string {
@@ -197,9 +188,8 @@ func TestPlacementCorners(t *testing.T) {
 	writeFileAt(t, filepath.Join(other, "probe_f"))
 	h := harnessWithData(t, filepath.Join(base, "data"))
 	answer := func(audio string) string {
-		raw, _ := json.Marshal(map[string]any{"audio": audio, "work_dir": work})
-		_, err := h.srv.Call(context.Background(), "transcribe", raw)
-		var te *toolerr.Error
+		_, err := h.callMeta(t, "transcribe", map[string]any{"audio": audio, "work_dir": work}, nil)
+		var te *mcptool.Error
 		if errors.As(err, &te) {
 			return te.Code + " | " + strings.ReplaceAll(te.Message, "probe_", "probe_?")
 		}

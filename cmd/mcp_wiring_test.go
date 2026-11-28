@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/voice-scribe/internal/config"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/toolerr"
@@ -117,7 +121,7 @@ func TestTheServersWiringJudgesWorkspaceDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, ws := workDirAndWorkspaces()
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if _, err := ws.EnsureUnder(cfg, "gh"); !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Errorf("EnsureUnder(~/.config, gh) = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}
@@ -127,5 +131,26 @@ func TestTheServersWiringJudgesWorkspaceDirectories(t *testing.T) {
 	}
 	if _, err := r.Validate(data); !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Errorf("Validate(server data dir) = %v, want %s", err, toolerr.CodeWorkDirDenied)
+	}
+}
+
+// work_dir_required carries this server's sentence, word for word as before
+// the migration, through the resolver the server wires (ADR-0015).
+func TestTheWiredResolverSaysWhyWorkDirIsRequired(t *testing.T) {
+	r, _ := workDirAndWorkspaces()
+	_, err := r.Resolve(context.Background(), "")
+	want := "work_dir is required: pass the absolute path of a directory you can read back " +
+		"(your session or working directory). Results come back as paths, and a path you cannot open is worth nothing."
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirRequired || te.Message != want {
+		t.Errorf("err = %v\nwant %s: %s", err, toolerr.CodeWorkDirRequired, want)
+	}
+}
+
+// The drain bound is how long a cancelled job may take to unwind before the
+// process exits.
+func TestTheJobDrainIsThirtySeconds(t *testing.T) {
+	if jobDrain != 30*time.Second {
+		t.Errorf("jobDrain = %v, want 30s", jobDrain)
 	}
 }

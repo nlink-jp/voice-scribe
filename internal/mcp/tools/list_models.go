@@ -3,13 +3,20 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
-	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
 	"github.com/nlink-jp/voice-scribe/internal/mcp/toolerr"
 )
 
-func registerListModels(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+// listModelsArgs are list_models' arguments; their names are its schema's.
+type listModelsArgs struct {
+	Scope string `json:"scope"`
+}
+
+func registerListModels(ms *mcptool.Server, d *Deps) error {
+	return mcptool.Add(ms, mcptool.Tool{
 		Name: "list_models",
 		Description: "List models: what is installed, what the catalog offers, or both. " +
 			"Downloading is deliberately not exposed here — models run to hundreds of megabytes, " +
@@ -22,24 +29,17 @@ func registerListModels(srv *mcpserver.Server, d *Deps) {
   },
   "additionalProperties": false
 }`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct {
-			Scope string `json:"scope"`
-		}
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
+	}, func(_ context.Context, in listModelsArgs) (any, error) {
 		if in.Scope == "" {
 			in.Scope = "installed"
 		}
 		switch in.Scope {
 		case "installed", "catalog", "all":
 		default:
-			return nil, toolerr.Newf(toolerr.CodeInvalidScope,
-				"scope %q is not one of installed, catalog, all", in.Scope)
+			return nil, argErr("scope", fmt.Sprintf("scope %q is not one of installed, catalog, all", in.Scope))
 		}
 		if d.ListModels == nil {
-			return nil, toolerr.New(toolerr.CodeWorkspaceFailed, "model listing is not wired up")
+			return nil, mcptool.NewError(toolerr.CodeWorkspaceFailed, "model listing is not wired up")
 		}
 		return d.ListModels(in.Scope)
 	})

@@ -209,6 +209,13 @@ MCP の新旧両方の時代を話します。2026-07-28 版（`server/discover`
 パイプで流し込んだ要求には、入力の終わりで終了する前にすべて答えます。
 （[ADR-0014](docs/ja/adr/0014-mcp-through-nlink-jp-mcp.ja.md)）
 
+ツールの作法は [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool) から取ります。
+引数はツールが動く前に読み（名前は大文字小文字まで一致させる）、引数の誤りは
+`invalid_arguments`（無いときは `missing_argument`）で、`details.argument` に名前が
+入ります。`check_job` の状態は `queued`・`running`・`done`・`failed`・`cancelled`
+です。待ちと実行中が 128 あると、`transcribe` は `too_many_jobs` を返します。
+（[ADR-0015](docs/ja/adr/0015-tool-conventions-through-mcptool.ja.md)）
+
 ## 設定
 
 [`config.example.toml`](config.example.toml) を

@@ -10,11 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nlink-jp/voice-scribe/internal/mcp/job"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcp/client"
+	"github.com/nlink-jp/mcptool/job"
+	"github.com/nlink-jp/mcptool/tooltest"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/voice-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/transport"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/workdir"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/workspace"
 	"github.com/nlink-jp/voice-scribe/internal/transcript"
 )
@@ -52,7 +57,8 @@ func transcriptOf(lines ...string) transcript.Result {
 }
 
 type harness struct {
-	srv   *mcpserver.Server
+	ms    *mcptool.Server
+	cl    *client.Client
 	deps  *Deps
 	fake  *fakeTranscriber
 	root  string
@@ -61,20 +67,29 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, nil)
+}
 
+// newHarnessWith is newHarness with the deps changed by edit before the
+// server is built (a server is served once).
+func newHarnessWith(t *testing.T, edit func(*Deps)) *harness {
+	t.Helper()
 	root := t.TempDir()
 	fake := &fakeTranscriber{result: transcriptOf("こんにちは。", "本日はテストです。")}
-	workDir := workdir.NewResolver(t.TempDir())
+	workDir := testResolver(t)
 	deps := &Deps{
 		WS:         workspace.NewManager(workDir.CheckBeneath),
 		WorkDir:    workDir,
 		Transcribe: fake,
-		Jobs:       job.NewManager(context.Background()),
+		Jobs:       NewJobs(),
 		ListModels: func(scope string) (any, error) { return map[string]any{"scope": scope}, nil },
 	}
-
-	srv := mcpserver.New("voice-scribe", "test", transport.NewStdioTransport(strings.NewReader(""), os.Stderr), nil)
-	Register(srv, deps)
+	t.Cleanup(deps.Jobs.Stop)
+	if edit != nil {
+		edit(deps)
+	}
+	ms := buildServer(t, deps)
+	cl := tooltest.Open(t, func(testing.TB) *mcptool.Server { return ms })
 
 	wsDir := filepath.Join(root, "ws", "default")
 	if err := os.MkdirAll(wsDir, 0o755); err != nil {
@@ -83,16 +98,60 @@ func newHarness(t *testing.T) *harness {
 	if err := os.WriteFile(filepath.Join(wsDir, "meeting.m4a"), []byte("not really audio"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return &harness{srv: srv, deps: deps, fake: fake, root: filepath.Join(root, "ws"), wsDir: wsDir}
+	return &harness{ms: ms, cl: cl, deps: deps, fake: fake, root: filepath.Join(root, "ws"), wsDir: wsDir}
 }
 
-func (h *harness) call(t *testing.T, name string, args map[string]any) any {
+// buildServer registers every tool over deps. A server is served once, so
+// each open builds its own.
+func buildServer(t testing.TB, deps *Deps) *mcptool.Server {
 	t.Helper()
+	ms, err := mcptool.New(mcptool.Info{Name: "voice-scribe", Version: "test", Instructions: Instructions}, mcptool.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Register(ms, deps); err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+// testResolver protects a server directory of its own, as the server does.
+func testResolver(t testing.TB) workdir.Resolver {
+	return workdir.New(pgwd.Options{Protected: []pathguard.Place{pathguard.ServerDir(t.TempDir(), "")}})
+}
+
+// callMeta calls the tool through the protocol. It returns the answer's JSON
+// value (or its text, when the answer is not JSON) or the structured tool
+// error.
+func (h *harness) callMeta(t *testing.T, name string, args map[string]any, meta map[string]any) (any, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := h.srv.Call(context.Background(), name, raw)
+	res, err := h.cl.CallTool(ctx, name, json.RawMessage(raw), meta)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if e, ok := tooltest.ToolError(res); ok {
+		return nil, e
+	}
+	var block struct{ Text string }
+	if len(res.Content) != 1 || json.Unmarshal(res.Content[0], &block) != nil {
+		t.Fatalf("%s: content %s", name, res.Content)
+	}
+	var v any
+	if json.Unmarshal([]byte(block.Text), &v) != nil {
+		return block.Text, nil
+	}
+	return v, nil
+}
+
+func (h *harness) call(t *testing.T, name string, args map[string]any) any {
+	t.Helper()
+	got, err := h.callMeta(t, name, args, nil)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
@@ -101,16 +160,16 @@ func (h *harness) call(t *testing.T, name string, args map[string]any) any {
 
 func (h *harness) callErr(t *testing.T, name string, args map[string]any) error {
 	t.Helper()
-	raw, _ := json.Marshal(args)
-	_, err := h.srv.Call(context.Background(), name, raw)
+	_, err := h.callMeta(t, name, args, nil)
 	if err == nil {
 		t.Fatalf("%s succeeded, want an error", name)
 	}
 	return err
 }
 
-// await drains a submitted job to completion.
-func (h *harness) await(t *testing.T, submitted any) job.Status {
+// await drains a submitted job to completion and returns check_job's answer,
+// read in process so its result keeps its Go type.
+func (h *harness) await(t *testing.T, submitted any) Status {
 	t.Helper()
 	m, ok := submitted.(map[string]any)
 	if !ok {
@@ -120,23 +179,22 @@ func (h *harness) await(t *testing.T, submitted any) job.Status {
 	if id == "" {
 		t.Fatalf("submission carried no job_id: %v", m)
 	}
-
 	// Poll the way a client would, with a deadline. A tight loop without a
 	// sleep can outrun the worker goroutine and report "never finished" for a
 	// job that simply had not been scheduled yet.
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		st, err := h.deps.Jobs.Get(id)
-		if err != nil {
-			t.Fatalf("check_job: %v", err)
+		snap, ok := h.deps.Jobs.Get(id)
+		if !ok {
+			t.Fatalf("check_job: job %s not found", id)
 		}
-		if st.State == job.StateDone || st.State == job.StateError {
+		if st := statusOf(snap); st.State == "done" || st.State == "failed" || st.State == "cancelled" {
 			return st
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatal("job never finished within the deadline")
-	return job.Status{}
+	return Status{}
 }
 
 func TestTranscribeWritesTheTranscriptAndReturnsItInline(t *testing.T) {
@@ -147,7 +205,7 @@ func TestTranscribeWritesTheTranscriptAndReturnsItInline(t *testing.T) {
 		"format":   "text",
 	}))
 
-	if st.State != job.StateDone {
+	if st.State != "done" {
 		t.Fatalf("job state %s: %v", st.State, st.Error)
 	}
 	res, ok := st.Result.(Result)
@@ -320,7 +378,7 @@ func TestAnAbsoluteRecordingIsReadInPlace(t *testing.T) {
 		"work_dir": h.root,
 		"format":   "text",
 	}))
-	if st.State != job.StateDone {
+	if st.State != "done" {
 		t.Fatalf("job state %s: %v", st.State, st.Error)
 	}
 	// The resolved spelling is what the decoder gets: resolution happens once,
@@ -404,8 +462,8 @@ func TestEngineFailuresGetStableCodes(t *testing.T) {
 				"audio":    "meeting.m4a",
 				"work_dir": h.root,
 			}))
-			if st.State != job.StateError {
-				t.Fatalf("state = %s, want error", st.State)
+			if st.State != "failed" {
+				t.Fatalf("state = %s, want failed", st.State)
 			}
 			if st.Error == nil || st.Error.Code != tc.want {
 				t.Errorf("code = %v, want %s", st.Error, tc.want)
@@ -433,14 +491,14 @@ func TestListModelsValidatesScope(t *testing.T) {
 	h.call(t, "list_models", map[string]any{"scope": "catalog"})
 
 	err := h.callErr(t, "list_models", map[string]any{"scope": "everything"})
-	if !isCode(err, toolerr.CodeInvalidScope) {
+	if !isCode(err, toolerr.CodeInvalidArguments) || err.(*mcptool.Error).Details["argument"] != "scope" {
 		t.Errorf("err = %v, want invalid_scope", err)
 	}
 }
 
 func TestCheckJobRequiresAnID(t *testing.T) {
 	h := newHarness(t)
-	if err := h.callErr(t, "check_job", map[string]any{"job_id": ""}); !isCode(err, toolerr.CodeMissingArgument) {
+	if err := h.callErr(t, "check_job", map[string]any{"job_id": ""}); !isCode(err, toolerr.CodeInvalidArguments) {
 		t.Errorf("err = %v, want missing_argument", err)
 	}
 	if err := h.callErr(t, "check_job", map[string]any{"job_id": "nope"}); !isCode(err, toolerr.CodeJobNotFound) {
@@ -449,7 +507,7 @@ func TestCheckJobRequiresAnID(t *testing.T) {
 }
 
 func isCode(err error, code string) bool {
-	var te *toolerr.Error
+	var te *mcptool.Error
 	return errors.As(err, &te) && te.Code == code
 }
 
@@ -540,7 +598,7 @@ func TestAbsoluteAudioAtTheWrongLevelIsPointedAtTheRightOne(t *testing.T) {
 // cancelled under it, as whisper.cpp does: it cannot be interrupted, so the
 // cancellation is only seen once it returns.
 type cancellingTranscriber struct {
-	cancel context.CancelFunc
+	cancel func()
 	result transcript.Result
 }
 
@@ -553,18 +611,20 @@ func (c *cancellingTranscriber) Transcribe(ctx context.Context, req Request, rep
 // cancels its jobs on the way out, no client is waiting for the file
 // (server-migration §5).
 func TestACancelledTranscriptionWritesNothing(t *testing.T) {
-	h := newHarness(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h.deps.Jobs = job.NewManager(ctx)
-	h.deps.Transcribe = &cancellingTranscriber{cancel: cancel, result: transcriptOf("こんにちは。")}
-	h.srv = mcpserver.New("voice-scribe", "test", transport.NewStdioTransport(strings.NewReader(""), os.Stderr), nil)
-	Register(h.srv, h.deps)
-	h.call(t, "transcribe", map[string]any{"audio": "meeting.m4a", "work_dir": h.root, "format": "text"})
+	var jobs *job.Manager[Progress]
+	h := newHarnessWith(t, func(d *Deps) {
+		jobs = d.Jobs
+		d.Transcribe = &cancellingTranscriber{cancel: func() { jobs.Stop() }, result: transcriptOf("こんにちは。")}
+	})
+	st := h.await(t, h.call(t, "transcribe", map[string]any{"audio": "meeting.m4a", "work_dir": h.root, "format": "text"}))
 	if !h.deps.Jobs.Wait(5 * time.Second) {
 		t.Fatal("the cancelled job did not end")
 	}
 	if _, err := os.Stat(filepath.Join(h.wsDir, "output", "meeting.text")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a cancelled transcription wrote its transcript: %v", err)
+	}
+	// It reads cancelled, not failed (ADR-0015).
+	if st.State != "cancelled" || st.Error == nil || !strings.Contains(st.Error.Message, "shut down while it ran") {
+		t.Errorf("status = %+v", st)
 	}
 }

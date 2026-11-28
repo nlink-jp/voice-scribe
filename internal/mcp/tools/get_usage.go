@@ -5,7 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 
-	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
 )
 
 // usageMarkdown is the client-neutral operating manual returned by get_usage.
@@ -29,21 +29,15 @@ const Instructions = "voice-scribe transcribes recordings locally with whisper.c
 	"Call the get_usage tool before your first transcription to learn the workspace model, the transcribe " +
 	"arguments, the job lifecycle, and the error recovery table."
 
-func registerGetUsage(srv *mcpserver.Server, d *Deps) {
-	srv.RegisterTool(mcpserver.Tool{
+func registerGetUsage(ms *mcptool.Server, d *Deps) error {
+	return mcptool.AddNoArgs(ms, mcptool.Tool{
 		Name: "get_usage",
 		Description: "Return this server's operating manual (markdown): the work_dir contract and the workspace model, " +
 			"the transcribe arguments, the async job lifecycle (transcribe -> job_id -> check_job), how " +
 			"transcripts are returned, speaker diarization, and the error recovery table. " +
 			"Call it once before your first transcription.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-	}, func(ctx context.Context, args json.RawMessage) (any, error) {
-		var in struct{}
-		if err := unmarshalStrict(args, &in); err != nil {
-			return nil, err
-		}
-		return mcpserver.RawResult{
-			Content: []mcpserver.ContentBlock{{Type: "text", Text: usageMarkdown}},
-		}, nil
+	}, func(context.Context) (any, error) {
+		return mcptool.Text(usageMarkdown), nil
 	})
 }

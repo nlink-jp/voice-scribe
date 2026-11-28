@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nlink-jp/voice-scribe/internal/mcp/mcpserver"
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/voice-scribe/internal/mcp/toolerr"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/workdir"
 )
 
 // The work-directory contract (org ADR-021, project ADR-0010) is a rule about
@@ -22,7 +23,7 @@ import (
 // this argument across the fleet, and the old spellings never creep back.
 func TestNoToolSchemaCarriesARetiredWorkDirName(t *testing.T) {
 	h := newHarness(t)
-	tools := h.srv.Tools()
+	tools := h.ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 4 {
@@ -43,7 +44,7 @@ func TestNoToolSchemaCarriesARetiredWorkDirName(t *testing.T) {
 // contract removes.
 func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 	h := newHarness(t)
-	tools := h.srv.Tools()
+	tools := h.ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 4 {
@@ -74,23 +75,19 @@ func TestWorkDirIsRequiredWhereverItIsDeclared(t *testing.T) {
 func TestTranscribeRequiresAWorkDir(t *testing.T) {
 	h := newHarness(t)
 	err := h.callErr(t, "transcribe", map[string]any{"audio": "meeting.m4a"})
-	if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
+	if !errors.Is(err, mcptool.NewError(toolerr.CodeWorkDirRequired, "")) {
 		t.Fatalf("err = %v, want work_dir_required", err)
 	}
 }
 
-// TestARetiredSpellingNamesTheNewOne: the rename is ours, so a caller working
-// from an older manual should recover in one turn rather than re-reading the
-// schema to guess what "unknown field" meant.
-func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
+// A retired spelling is an unknown argument like any other: organization
+// ADR-021 §4's one-release grace is over (ADR-0015).
+func TestARetiredSpellingIsAnUnknownArgument(t *testing.T) {
 	h := newHarness(t)
 	for _, old := range retiredWorkDirNames {
 		err := h.callErr(t, "transcribe", map[string]any{"audio": "meeting.m4a", old: h.root})
-		if !errors.Is(err, toolerr.New(toolerr.CodeWorkDirRequired, "")) {
-			t.Errorf("%s: err = %v, want work_dir_required", old, err)
-		}
-		if !strings.Contains(err.Error(), "work_dir") {
-			t.Errorf("%s: error does not name the new argument: %v", old, err)
+		if !isCode(err, toolerr.CodeInvalidArguments) || err.(*mcptool.Error).Details["argument"] != old {
+			t.Errorf("%s: err = %v, want invalid_arguments naming it", old, err)
 		}
 	}
 }
@@ -100,18 +97,7 @@ func TestARetiredSpellingNamesTheNewOne(t *testing.T) {
 // not have to remember an argument it cannot get wrong.
 func TestTranscribeTakesTheWorkDirFromRequestMeta(t *testing.T) {
 	h := newHarness(t)
-	hint, err := json.Marshal(h.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := mcpserver.WithRequestMeta(context.Background(),
-		map[string]json.RawMessage{workdir.MetaKey: hint})
-
-	args, err := json.Marshal(map[string]any{"audio": "meeting.m4a", "format": "text"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	submitted, err := h.srv.Call(ctx, "transcribe", args)
+	submitted, err := h.callMeta(t, "transcribe", map[string]any{"audio": "meeting.m4a", "format": "text"}, map[string]any{workdir.MetaKey: h.root})
 	if err != nil {
 		t.Fatalf("transcribe with only a _meta work dir: %v", err)
 	}
@@ -185,7 +171,7 @@ func TestModelFacingTextNamesNoWithdrawnDeliveryMode(t *testing.T) {
 	withdrawn := []string{"inline_threshold", "excerpt", "inline when it is short"}
 	h := newHarness(t)
 	texts := map[string]string{"initialize instructions": Instructions, "usage manual": usageMarkdown}
-	tools := h.srv.Tools()
+	tools := h.ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 4 {
@@ -216,7 +202,7 @@ func TestModelFacingTextNamesNoWithdrawnDeliveryMode(t *testing.T) {
 // and is blind to this one; JSON Schema itself permits it, so nothing else
 // catches it either.
 func TestEveryRequiredNameIsDeclared(t *testing.T) {
-	tools := newHarness(t).srv.Tools()
+	tools := newHarness(t).ms.Tools()
 	// A floor, not decoration: an empty list passes every assertion below
 	// and the contract reads as kept while nothing was checked.
 	if len(tools) < 4 {
@@ -257,7 +243,7 @@ func TestTheWorkspaceDirectoryIsJudgedNotOnlyTheWorkDir(t *testing.T) {
 	err = h.callErr(t, "transcribe", map[string]any{
 		"work_dir": cfg, "workspace_id": "gh", "audio": "meeting.m4a",
 	})
-	var te *toolerr.Error
+	var te *mcptool.Error
 	if !errors.As(err, &te) || te.Code != toolerr.CodeWorkDirDenied {
 		t.Fatalf("transcribe into ~/.config/gh = %v, want %s", err, toolerr.CodeWorkDirDenied)
 	}

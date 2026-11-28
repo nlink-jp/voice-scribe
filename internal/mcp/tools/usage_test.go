@@ -15,7 +15,7 @@ import (
 
 func TestUsageDocumentsEveryTool(t *testing.T) {
 	h := newHarness(t)
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		if !strings.Contains(usageMarkdown, "`"+tool.Name+"`") {
 			t.Errorf("tool %q is registered but never mentioned in usage.md", tool.Name)
 		}
@@ -42,7 +42,8 @@ func TestUsageDocumentsEveryErrorCode(t *testing.T) {
 		toolerr.CodeEmptyTranscript,
 		toolerr.CodeTranscribeFailed,
 		toolerr.CodeJobNotFound,
-		toolerr.CodeInvalidScope,
+		toolerr.CodeTooManyJobs,
+		toolerr.CodeShuttingDown,
 	} {
 		if !strings.Contains(usageMarkdown, "`"+code+"`") {
 			t.Errorf("error code %q is not in the usage recovery table", code)
@@ -58,7 +59,7 @@ func TestUsageDocumentsEveryTranscribeArgument(t *testing.T) {
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		if tool.Name != "transcribe" {
 			continue
 		}
@@ -89,7 +90,7 @@ func TestUsageDocumentsEveryOutputFormat(t *testing.T) {
 // invalid_arguments rather than being silently ignored.
 func TestEveryToolSchemaIsValidAndClosed(t *testing.T) {
 	h := newHarness(t)
-	for _, tool := range h.srv.Tools() {
+	for _, tool := range h.ms.Tools() {
 		t.Run(tool.Name, func(t *testing.T) {
 			var schema struct {
 				Type                 string `json:"type"`

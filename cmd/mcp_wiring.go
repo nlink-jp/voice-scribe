@@ -4,13 +4,16 @@ import (
 	"context"
 	"time"
 
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
+
 	"github.com/nlink-jp/voice-scribe/internal/audio"
 	"github.com/nlink-jp/voice-scribe/internal/catalog"
 	"github.com/nlink-jp/voice-scribe/internal/config"
 	"github.com/nlink-jp/voice-scribe/internal/diarize"
 	"github.com/nlink-jp/voice-scribe/internal/engine"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/tools"
-	"github.com/nlink-jp/voice-scribe/internal/mcp/workdir"
 	"github.com/nlink-jp/voice-scribe/internal/mcp/workspace"
 	"github.com/nlink-jp/voice-scribe/internal/store"
 	"github.com/nlink-jp/voice-scribe/internal/transcript"
@@ -20,9 +23,16 @@ import (
 // manager that judges every workspace directory with it — the one place the
 // server wires them, so a test can hold the wiring rather than a copy of it.
 func workDirAndWorkspaces() (workdir.Resolver, *workspace.Manager) {
-	r := workdir.NewResolver(serverDataDir())
+	r := workdir.New(pgwd.Options{
+		Protected:    []pathguard.Place{pathguard.ServerDir(serverDataDir(), "")},
+		RequiredHint: requiredHint,
+	})
 	return r, workspace.NewManager(r.CheckBeneath)
 }
+
+// requiredHint is this server's sentence for work_dir_required: why the
+// directory has to be one the caller can read back.
+const requiredHint = "Results come back as paths, and a path you cannot open is worth nothing."
 
 // serverDataDir is this server's own data directory (the model store). It is
 // refused as a work directory: a caller naming it would have the server write
