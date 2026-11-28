@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A signal, or the end of input while a transcription ran, ended the process
   in the middle of the job. The server now cancels its jobs on its way out and
   waits for them to unwind.
+- A job taken from the queue after the server's cancellation could still
+  start, and a running job never looked at its cancellation; it now stops at
+  the next stage and writes no transcript.
 
 ## [0.5.5] - 2026-11-04
 

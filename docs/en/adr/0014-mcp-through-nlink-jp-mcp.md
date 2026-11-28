@@ -55,6 +55,13 @@ repository:
   own cleanup cut short. Now the server cancels its jobs once `Serve` returns, for a signal or for EOF (a client that
   closed stdin can no longer collect a result), and waits up to 30 s for the running one to unwind
   (`drainJobs`, `Manager.Wait`; fixed in its own commit, with tests).
+- **A job still queued could start after the cancellation.** The worker's `select` picks at random between a ready
+  queue and the cancelled ctx, so it could take a queued job after the cancellation and start it. A job taken then is
+  no longer started, with a test run 50 times.
+- **A job did not look at its cancellation at all.** whisper.cpp cannot be interrupted once it runs, so the job now
+  checks the ctx between decoding, loading, transcribing, translating and diarizing, and before it writes: a
+  cancelled job stops at the next stage and writes no transcript. A transcription past the 30 s drain still ends with
+  the process, as before.
 
 ## Consequences
 
