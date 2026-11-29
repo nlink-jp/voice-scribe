@@ -30,7 +30,6 @@ const (
 	CodeWorkDirDenied      = "work_dir_denied"
 
 	// Transcription-specific.
-	CodeModelRequired    = "model_required"    // no model given and no default_model configured
 	CodeModelNotFound    = "model_not_found"   // named model is not installed
 	CodeNoRuntime        = "no_runtime"        // built without the cgo_whisper transcription runtime
 	CodeInputNotFound    = "input_not_found"   // the named recording is missing from the workspace

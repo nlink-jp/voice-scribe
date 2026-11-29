@@ -42,6 +42,8 @@ func TestUsageDocumentsEveryErrorCode(t *testing.T) {
 		toolerr.CodeEmptyTranscript,
 		toolerr.CodeTranscribeFailed,
 		toolerr.CodeJobNotFound,
+		toolerr.CodeInvalidWorkspaceID,
+		toolerr.CodeWorkspaceFailed,
 		toolerr.CodeTooManyJobs,
 		toolerr.CodeShuttingDown,
 	} {
