@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
 ### Changed
 
 - **The MCP tools run on the organization's tool-conventions module,
@@ -46,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (and waited for ever with the queue full); a job that never ran was
   recorded as cancelled while it ran; `check_job`'s "not found" sentence said
   "re-submit generate". All closed by mcptool/job.
+- The `get_usage` manual's recovery table had no row for `invalid_workspace_id`
+  or `workspace_failed`, which clients do receive; it has both now, and
+  `work_dir_invalid` names its other cause (a `_meta` hint that is not a
+  string).
 
 ## [0.6.0] - 2026-11-28
 
