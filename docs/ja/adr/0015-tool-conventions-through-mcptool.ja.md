@@ -30,11 +30,11 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
    - 必須の引数が無い・`null` のときは、mcptool が `missing_argument` で断る（`details.argument`）。`work_dir` だけは別で、`_meta` から読み、どちらも無ければ `work_dir_required` である（mcptool v0.1.5。組織 ADR-021 §2・§4）。
    - 空の `audio`・`job_id` と、ハンドラの中の引数の検査（`format`）は `invalid_arguments` にして、`details.argument` に名前を入れる。空の値は、いまは `missing_argument` で返していた。
    - `list_models` の未知の `scope` は、いまの `invalid_scope` ではなく `invalid_arguments`（`details.argument` は `scope`）になる。ハンドラの中の引数の検査だからである（方針 §2.2）。
-   - ほかのコード（`input_not_found`・`unsupported_format`・`transcribe_failed` など）は、いまのまま。
+   - ほかのコード（`input_not_found`・`decode_failed`・`transcribe_failed` など）は、いまのまま。
 4. **ジョブ（方針 §2.5）**: `mcptool/job` の `Manager[Progress]` を `Runners: 1` で使う（いまの FIFO の 1 本と同じ。2 つの文字起こしが同時に GB 級のモデルを読み、whisper の文脈を並行に動かさないためである）。
    - `check_job` の答えは、いまの形（`job_id`・`state`・`progress`・`result`・`error`・時刻）を `Snapshot` から組み立てる。
    - 状態の綴りだけが変わる。失敗は `error` から `failed` になる。サーバが止まるときに取り消したジョブは、`error`（`transcribe_failed`）から `cancelled` になる。`error` の欄は、いまと同じ文を持つ。
-   - 生きているジョブ（待ちと実行中）が 128 を超えると、`transcribe` は `too_many_jobs` で断る。いまは、1 本が走り 128 本が待っているとき、次の `Submit` が待ったままになっていた（130 個目から）。止まる途中の `transcribe` は `shutting_down` で断る。
+   - 生きているジョブ（待ちと実行中）が 128 あると、次の `transcribe` は `too_many_jobs` で断る。いまは、1 本が走り 128 本が待っているとき、次の `Submit` が待ったままになっていた（130 個目から）。止まる途中の `transcribe` は `shutting_down` で断る。
    - 「見つからない」の文は、写し間違い（「re-submit generate」）を直し、`transcribe` を言う。
    - ジョブの中の panic は、プロセスを落とさず `failed` になる（mcptool が拾う）。
 5. **work_dir（方針 §2.4）**: `mcptool/workdir.New(pgwd.Options{…})` にする。このサーバのデータの場所（モデルの置き場）を守ることと、`work_dir_required` の一文はそのまま渡す。`transcribe` は作業ディレクトリを `Resolve` だけから得る。
@@ -52,7 +52,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 - 必須の欠けの `missing_argument` に `details.argument` が入る。空の値は `invalid_arguments` になる（上の 3）。
 - 誤りが重なった呼び出しで、最初に返す誤りが変わりうる（未知 → 必須 → 型の順）。
 - `list_models` の未知の `scope` が `invalid_arguments` になる（上の 3）。
-- ジョブの失敗の状態が `failed`、サーバが止まるときの取り消しが `cancelled` になる。`check_job` の説明も、この状態を挙げる。生きているジョブが 128 を超えると `too_many_jobs` で断る（上の 4）。
+- ジョブの失敗の状態が `failed`、サーバが止まるときの取り消しが `cancelled` になる。`check_job` の説明も、この状態を挙げる。生きているジョブが 128 あると、次を `too_many_jobs` で断る（上の 4）。
 
 これらの変化は 1 つのコミットにまとめる。どれも殻を mcptool に替えたことから生じ、ほかと切り離しては得られない。
 
@@ -64,7 +64,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に従�
 ## Consequences
 
 - `internal/mcp` には、ツール・スキーマ・コードの一覧・ワークスペースだけが残る。
-- 作法の不具合は mcptool の 1 回の修正で直り、下限を上げれば届く。voice-scribe・image-forge は、同じ形で移る。
+- 作法の不具合は mcptool の 1 回の修正で直り、下限を上げれば届く。image-forge は、同じ形で移る。
 
 ## Alternatives considered
 

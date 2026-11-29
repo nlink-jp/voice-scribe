@@ -32,11 +32,11 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
    - a required argument absent or `null` is refused by mcptool as `missing_argument` (`details.argument`); `work_dir` alone is read from `_meta`, and with neither is `work_dir_required` (mcptool v0.1.5; organization ADR-021 §2 and §4);
    - an empty `audio` or `job_id` and the handler's own argument check of `format` are `invalid_arguments` with the name in `details.argument`; an empty value is `missing_argument` today;
    - `list_models`' unknown `scope` becomes `invalid_arguments` (`details.argument` `scope`) instead of `invalid_scope`: it is an argument check inside a handler (policy §2.2);
-   - the other codes (`input_not_found`, `unsupported_format`, `transcribe_failed` and the rest) stay.
+   - the other codes (`input_not_found`, `decode_failed`, `transcribe_failed` and the rest) stay.
 4. **Jobs (policy §2.5)**: `mcptool/job`'s `Manager[Progress]` with `Runners: 1` (today's single FIFO worker, so that two transcriptions never load gigabyte models at once or drive a whisper context concurrently):
    - `check_job` builds today's answer (`job_id`, `state`, `progress`, `result`, `error`, the times) from the `Snapshot`;
    - only the state spellings change: a failure becomes `failed` instead of `error`, and a job cancelled as the server stops becomes `cancelled` instead of `error` (`transcribe_failed`); its `error` field keeps today's sentence;
-   - with more than 128 jobs live (queued and running), `transcribe` is refused as `too_many_jobs`; today, with one running and 128 queued, the next `Submit` waits (from the 130th). A `transcribe` while the server is stopping is `shutting_down`;
+   - with 128 jobs live (queued and running), the next `transcribe` is refused as `too_many_jobs`; today, with one running and 128 queued, the next `Submit` waits (from the 130th). A `transcribe` while the server is stopping is `shutting_down`;
    - the "not found" sentence loses its copy slip ("re-submit generate") and names `transcribe`;
    - a panic in a job becomes `failed` instead of ending the process (mcptool recovers it).
 5. **The work directory (policy §2.4)**: `mcptool/workdir.New(pgwd.Options{…})`, passing the protection of this server's data directory (the model store) and the `work_dir_required` sentence as today. `transcribe` gets its work directory only from `Resolve`.
@@ -54,7 +54,7 @@ This follows mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5). 
 - `missing_argument` for a required argument left out carries `details.argument`; an empty value is `invalid_arguments` (3 above).
 - With several problems in one call, the first one reported may change (unknown → missing → type).
 - `list_models`' unknown `scope` is `invalid_arguments` (3 above).
-- A failed job's state is `failed`, one cancelled as the server stops `cancelled`, and `check_job`'s description names these states; beyond 128 live jobs `transcribe` is refused as `too_many_jobs` (4 above).
+- A failed job's state is `failed`, one cancelled as the server stops `cancelled`, and `check_job`'s description names these states; with 128 live jobs the next `transcribe` is refused as `too_many_jobs` (4 above).
 
 These changes share one commit: each follows from swapping the shell for mcptool, and none can be had without the others.
 
@@ -66,7 +66,7 @@ These changes share one commit: each follows from swapping the shell for mcptool
 ## Consequences
 
 - `internal/mcp` keeps only the tools, their schemas, the list of codes and the workspaces.
-- A defect in a convention is fixed once in mcptool and reaches this server by a floor raise. voice-scribe and image-forge move the same way.
+- A defect in a convention is fixed once in mcptool and reaches this server by a floor raise. image-forge moves the same way.
 
 ## Alternatives considered
 
