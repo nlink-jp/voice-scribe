@@ -201,7 +201,7 @@ Every failure carries a stable `code` you can branch on.
 | `missing_argument` | A required argument was absent or `null`; `details.argument` names it | Supply it |
 | `invalid_arguments` | An unknown argument (names match exactly, case included), a wrong type, an empty `audio` or `job_id`, a bad `format`, or a `list_models` `scope` other than installed/catalog/all; `details.argument` names it | Fix that argument — arguments are strict |
 | `path_not_allowed` | A relative path escaped the workspace or was a symlink out of it, the workspace directory was itself a symlink, or `audio` (an absolute path, or a relative name at either place it may mean) is a credential or agent-control location or a `.env` file, whether or not it exists | Use a workspace-relative path to a real file, or an absolute path outside those locations, and a `workspace_id` that is a real directory under `work_dir` |
-| `work_dir_required` | No `work_dir` argument, and your runtime set no `_meta` hint (or you sent one of the old names) | Pass the absolute path of a directory you can read back |
+| `work_dir_required` | No `work_dir` argument, and your runtime set no `_meta` hint | Pass the absolute path of a directory you can read back |
 | `work_dir_invalid` | Not absolute, started with `~`, or contained `..` | Pass the path you mean, spelled out |
 | `work_dir_not_found` | The directory is not there, or is not a directory | It is your directory, so this is a typo — the server will not create it |
 | `work_dir_not_writable` | The server cannot write there | Pass a directory you own |
