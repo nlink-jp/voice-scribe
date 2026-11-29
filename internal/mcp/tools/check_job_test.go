@@ -18,7 +18,7 @@ import (
 // check_job's answer keeps the shape it had before mcptool/job, word for
 // word, with only the state spellings changed (ADR-0015).
 func TestStatusOfKeepsTheOldShape(t *testing.T) {
-	q := time.Date(2026, 11, 29, 1, 2, 3, 0, time.UTC)
+	q := time.Date(2026, 11, 29, 1, 2, 3, 456789000, time.UTC) // whole seconds on the wire (RFC3339)
 	s, f := q.Add(time.Second), q.Add(2*time.Second)
 	for _, c := range []struct {
 		name string
@@ -61,8 +61,8 @@ func TestCheckJob_NotFoundSaysResubmitTranscribe(t *testing.T) {
 	}
 }
 
-// Transcriptions run one at a time, in the order submitted: that bounds how
-// hard a queue of jobs can hit the project's quota (ADR-0015).
+// Transcriptions run one at a time, in the order submitted: two never load
+// gigabyte models at once or drive a whisper context concurrently (ADR-0015).
 func TestNewJobsRunsOneAtATimeInOrder(t *testing.T) {
 	jobs := NewJobs()
 	t.Cleanup(jobs.Stop)

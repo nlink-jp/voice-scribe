@@ -492,7 +492,7 @@ func TestListModelsValidatesScope(t *testing.T) {
 
 	err := h.callErr(t, "list_models", map[string]any{"scope": "everything"})
 	if !isCode(err, toolerr.CodeInvalidArguments) || err.(*mcptool.Error).Details["argument"] != "scope" {
-		t.Errorf("err = %v, want invalid_scope", err)
+		t.Errorf("err = %v, want invalid_arguments naming scope", err)
 	}
 }
 
