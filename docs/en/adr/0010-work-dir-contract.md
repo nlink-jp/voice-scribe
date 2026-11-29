@@ -4,6 +4,8 @@
   replaced by ADR-0013 (nlink-jp/pathguard)
 - Date: 2026-09-13
 
+> Note (2026-11-29): `internal/mcp/workdir` named here was replaced by nlink-jp/mcptool in ADR-0015 (organization ADR-031): the `work_dir` adapter (reading `_meta`, carrying pathguard's errors) is `mcptool/workdir`. This record's decision itself stands.
+
 ## Context
 
 As the **reference implementation** of organization ADR-021 (the work dir contract for
