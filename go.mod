@@ -1,6 +1,6 @@
 module github.com/nlink-jp/voice-scribe
 
-go 1.25
+go 1.27.5
 
 require (
 	github.com/nlink-jp/mcp v0.4.0

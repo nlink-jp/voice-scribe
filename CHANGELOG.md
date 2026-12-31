@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make verify-release` refuses an archive that does.
 - `make build-engine` always links the native runtimes it has just built. With only
   the static libraries changed, `go build` kept the binary already in `dist/`.
+- Built with Go 1.27.5, which `go.mod` now requires (it was 1.25). The
+  published binaries were built with Go 1.27.4, whose standard library has
+  GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052.
 
 ## [0.7.0] - 2026-11-29
 
