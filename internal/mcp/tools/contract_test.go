@@ -18,7 +18,7 @@ func TestAgainstTheProbeClients(t *testing.T) {
 	tooltest.ProbeMatrix(t, func(t testing.TB) *mcptool.Server {
 		wd := testResolver(t)
 		jobs := NewJobs()
-		t.Cleanup(jobs.Stop)
+		t.Cleanup(func() { jobs.Stop(); jobs.Wait(5 * time.Second) })
 		return buildServer(t, &Deps{WorkDir: wd, Jobs: jobs, Transcribe: &fakeTranscriber{}})
 	})
 }

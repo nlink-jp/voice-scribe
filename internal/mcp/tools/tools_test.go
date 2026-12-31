@@ -84,7 +84,7 @@ func newHarnessWith(t *testing.T, edit func(*Deps)) *harness {
 		Jobs:       NewJobs(),
 		ListModels: func(scope string) (any, error) { return map[string]any{"scope": scope}, nil },
 	}
-	t.Cleanup(deps.Jobs.Stop)
+	t.Cleanup(func() { deps.Jobs.Stop(); deps.Jobs.Wait(5 * time.Second) })
 	if edit != nil {
 		edit(deps)
 	}

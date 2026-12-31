@@ -65,7 +65,7 @@ func TestCheckJob_NotFoundSaysResubmitTranscribe(t *testing.T) {
 // gigabyte models at once or drive a whisper context concurrently (ADR-0015).
 func TestNewJobsRunsOneAtATimeInOrder(t *testing.T) {
 	jobs := NewJobs()
-	t.Cleanup(jobs.Stop)
+	t.Cleanup(func() { jobs.Stop(); jobs.Wait(5 * time.Second) })
 	var mu sync.Mutex
 	running, most := 0, 0
 	var order []int
