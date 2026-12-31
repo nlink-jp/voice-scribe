@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Release archives no longer contain the absolute paths of the machine that built
+  them (`go build -trimpath`, and a prefix map for the C++ runtimes), and
+  `make verify-release` refuses an archive that does.
+- `make build-engine` always links the native runtimes it has just built. With only
+  the static libraries changed, `go build` kept the binary already in `dist/`.
+
 ## [0.7.0] - 2026-11-29
 
 ### Changed

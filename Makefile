@@ -39,12 +39,32 @@ NOTARY_PROFILE    ?= nlink-jp-notary
 ## build: scaffold binary (no transcription runtime)
 build:
 	@mkdir -p $(DIST)
-	CGO_ENABLED=1 go build -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
+	CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
 
 ## build-engine: full binary with both native runtimes statically linked
 build-engine: deps
 	@mkdir -p $(DIST)
-	CGO_ENABLED=1 go build -tags "$(TAGS)" -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
+	@# go build does not look at the static libraries: with only those changed it
+	@# keeps the binary that is already there, linked against the old ones.
+	@rm -f $(DIST)/$(BINARY)
+	CGO_ENABLED=1 go build -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS)" -o $(DIST)/$(BINARY) .
+
+# Parallel compile jobs for the native runtimes. Bounded on purpose: a bare `-j`
+# starts one compiler per translation unit at once and takes every core. Override
+# with `make deps JOBS=8`.
+JOBS ?= 4
+
+# __FILE__ in the C++ sources is this machine's absolute path; -trimpath reaches
+# Go code only, so the compiler is told to write ~ for the home directory.
+# cmake keeps the flags a tree was configured with, so a tree configured without
+# this one is out of date even though its library exists: it is built again.
+# Objective-C has cmake flags of its own; the Metal backends are written in it.
+PREFIX_MAP  := -ffile-prefix-map=$(HOME)=~
+PREFIX_ARGS := $(foreach l,C CXX OBJC OBJCXX,-DCMAKE_$(l)_FLAGS="$(PREFIX_MAP)")
+stale_tree   = $(shell grep -qs "^CMAKE_OBJCXX_FLAGS:.*$(PREFIX_MAP)" $(1)/CMakeCache.txt || echo rebuild-stale-tree)
+
+.PHONY: rebuild-stale-tree
+rebuild-stale-tree:
 
 ## deps: build both native runtimes into static libraries
 deps: $(W_LIB) $(S_LIB)
@@ -52,11 +72,12 @@ deps: $(W_LIB) $(S_LIB)
 # GGML_METAL_EMBED_LIBRARY=ON compiles the Metal shader source into the library,
 # which is what keeps the release a single self-contained binary — without it the
 # runtime looks for a ggml-metal.metal file next to the executable at load time.
-$(W_LIB):
-	cmake -S $(W_DIR) -B $(W_BUILD) -DCMAKE_BUILD_TYPE=Release \
+$(W_LIB): $(call stale_tree,$(W_BUILD))
+	@rm -f $@
+	cmake -S $(W_DIR) -B $(W_BUILD) -DCMAKE_BUILD_TYPE=Release $(PREFIX_ARGS) \
 		-DBUILD_SHARED_LIBS=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
 		-DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
-	cmake --build $(W_BUILD) --config Release -j
+	cmake --build $(W_BUILD) --config Release -j $(JOBS)
 
 # sherpa-onnx fetches a prebuilt ONNX Runtime static archive during configure,
 # and cmake's own downloader fails at it on this toolchain. The archive is
@@ -80,15 +101,16 @@ $(ORT_ZIP):
 	@echo "$(ORT_HASH)  $(ORT_ZIP)" | shasum -a 256 -c - \
 		|| (rm -f $(ORT_ZIP); echo "ONNX Runtime archive failed its checksum; see ADR-0002"; exit 1)
 
-$(S_LIB): $(ORT_ZIP)
-	cmake -S $(S_DIR) -B $(S_BUILD) -DCMAKE_BUILD_TYPE=Release \
+$(S_LIB): $(ORT_ZIP) $(call stale_tree,$(S_BUILD))
+	@rm -f $@
+	cmake -S $(S_DIR) -B $(S_BUILD) -DCMAKE_BUILD_TYPE=Release $(PREFIX_ARGS) \
 		-DBUILD_SHARED_LIBS=OFF -DSHERPA_ONNX_ENABLE_PYTHON=OFF \
 		-DSHERPA_ONNX_ENABLE_TESTS=OFF -DSHERPA_ONNX_ENABLE_CHECK=OFF \
 		-DSHERPA_ONNX_ENABLE_PORTAUDIO=OFF -DSHERPA_ONNX_ENABLE_JNI=OFF \
 		-DSHERPA_ONNX_ENABLE_C_API=ON -DSHERPA_ONNX_ENABLE_WEBSOCKET=OFF \
 		-DSHERPA_ONNX_ENABLE_BINARY=OFF -DSHERPA_ONNX_BUILD_C_API_EXAMPLES=OFF \
 		-DSHERPA_ONNX_ENABLE_TTS=OFF -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=ON
-	cmake --build $(S_BUILD) --config Release -j
+	cmake --build $(S_BUILD) --config Release -j $(JOBS)
 
 ## build-all: release binary. This tool is CGO + Metal, so Apple Silicon
 ## (darwin/arm64) ONLY — cross-compilation is impossible (Metal has no
@@ -139,6 +161,7 @@ verify-release:
 		fi; \
 		rm -rf "$$tmp"; \
 		exit $$rc
+	@scripts/verify-build-paths.py "dist" "$(VERSION)"
 	@echo "verify-release: OK ($(VERSION), notarized, unpacks, runs, reports its version)"
 
 test:
